@@ -1,0 +1,179 @@
+function p_goal = simulate_dalton(params, model)
+% SIMULATE_DALTON  Predictions for Experiment 2 (Dalton & Spiller, 2012, Study 1).
+%
+%   p_goal = SIMULATE_DALTON(params, model)
+%
+%   THE PARADIGM
+%   ------------
+%   Participants were asked to pursue either one or six everyday target goals
+%   each day for five days, either as goal intentions or as implementation
+%   intentions. A further five behaviours were measured but never committed
+%   to; these are the nontarget goals. The outcome of interest is how much
+%   commitment target goals attract relative to nontarget goals, and how that
+%   changes between the one-goal and six-goal conditions.
+%
+%   HOW THE PARADIGM IS REPRESENTED
+%   -------------------------------
+%   The person passes through a sequence of STATES, one per goal that could be
+%   cued, and at each state chooses among all available ACTIONS. There are more
+%   actions than states, because the routine (pursuing nothing) is always
+%   available:
+%
+%       states  = (number of target goals) + (5 nontarget goals)
+%       actions = states + 1 routine action
+%
+%   Each action carries an identifier held in targ_nontarg, which is used
+%   throughout to tell the three kinds of action apart:
+%
+%       1 .. 6    a target goal (the object of an intention)
+%       11 .. 15  a nontarget goal (measured, never committed to)
+%       0         the routine action
+%
+%   Note the two masks this gives rise to, which look alike but differ:
+%       targ_nontarg < 10                -> targets AND the routine (0)
+%       targ_nontarg < 10 & > 0          -> targets only
+%   The second is the one used for suppression.
+%
+%   PARAMETERS
+%       params(1)   v_targ      subjective value of a target goal
+%       params(2:3) gamma       context specificity, [goal, implementation]
+%       params(4)   v_nontarg   subjective value of a nontarget goal
+%       params(5)   v_routine   subjective value of the routine action
+%       params(end) m           commitment precision (0 for CA)
+%
+%   OUTPUT
+%       p_goal(number_of_goals, intention_type, 1) mean target pursuit
+%       p_goal(number_of_goals, intention_type, 2) mean nontarget pursuit
+%   with number_of_goals indexing {1, 6} and intention_type {goal,
+%   implementation}.
+
+v_targ    = params(1);
+v_nontarg = params(4);
+v_routine = params(5);
+gamma     = params(2:3);
+m         = params(end);
+
+n_int_conds        = numel(gamma);     % goal versus implementation intentions
+num_nontarg_intent = 5;                % nontarget goals, never committed to
+num_targ_intent    = [1 6];            % the two experimental conditions
+num_routine_actions = 1;               % pursuing nothing; count does not
+                                       % affect the results
+n_num_int = numel(num_targ_intent);
+
+p_goal = zeros(n_num_int, n_int_conds, 2);
+
+for ni = 1:n_num_int
+
+    n_targ_intent = num_targ_intent(ni);
+    n_states  = n_targ_intent + num_nontarg_intent;
+    n_actions = n_states + num_routine_actions;
+
+    % ---- label every action as target, nontarget or routine ----------
+    switch ni
+        case 1
+            % One target goal: action 1 is the target, actions 2-6 are the
+            % five nontarget goals, action 7 is the routine.
+            targ_nontarg = [1 11 12 13 14 15 zeros(1, num_routine_actions)];
+        case 2
+            % Six target goals: actions 1-6 are targets, 7-11 nontargets,
+            % 12 the routine.
+            targ_nontarg = zeros(1, n_actions);
+            targ_nontarg(1:n_targ_intent) = 1:n_targ_intent;
+            targ_nontarg(n_targ_intent+1 : n_targ_intent+num_nontarg_intent) = ...
+                (1:num_nontarg_intent) + 10;
+    end
+
+    % ---- subjective value of each action -----------------------------
+    % Constant down the columns: a goal is worth the same whenever pursued.
+    % The three assignments overlap, so order matters: the first picks up the
+    % routine as well (0 < 10), and the third corrects it.
+    val = zeros(n_states, n_actions);
+    val(:, targ_nontarg < 10) = v_targ;      % targets, and the routine for now
+    val(:, targ_nontarg > 10) = v_nontarg;   % nontarget goals
+    val(:, ~targ_nontarg)     = v_routine;   % routine, corrected
+
+    for nic = 1:n_int_conds
+
+        g = gamma(nic);   % context specificity for this intention type
+
+        % =============== STEP 1: form the intentions ==================
+        % psi holds the contextual association of every action in every
+        % state. It starts at one, meaning no intention has touched it, and
+        % each intention multiplies the entries it affects. Because every
+        % factor is a power of g, the exponents add: this is the
+        % accumulation described by Equation 6.
+        psi = ones(n_states, n_actions);
+
+        switch model
+            case {'ACU', 'CA'}
+                suppression_factor = g^(-m);        % CA has m = 0, so this is 1
+            case 'SUP'
+                suppression_factor = 1/(1 + m*(g-1));   % appendix variant
+        end
+
+        for na = 1:n_targ_intent
+            % One intention per target goal. It names action na, and its cue
+            % is the state whose index matches that action's identifier.
+            current_action = zeros(1, n_actions);
+            current_action(na) = 1;
+
+            for ns = 1:n_states
+                if targ_nontarg(na) == ns
+                    % --- this is the intention's own cue ---------------
+                    % Amplify the action in cued sate
+                    psi(ns,na) = psi(ns,na) * g;
+
+                    % And dampen the OTHER target goals here, because those
+                    % are the competing commitments: pursuing this goal now
+                    % means not pursuing them. The mask selects target
+                    % actions only (identifiers 1-6), so nontarget goals and
+                    % the routine are left untouched. This within-context
+                    % term is specific to this experiment, which is the only
+                    % one of the five in which several goal pursuits compete
+                    % for the same occasion.
+                    psi(ns, targ_nontarg<10 & targ_nontarg>0 & ~current_action) = ...
+                        psi(ns, targ_nontarg<10 & targ_nontarg>0 & ~current_action) ...
+                        * suppression_factor;
+                else
+                    % --- this is not the intention's cue --------------
+                    % Dampen the action it names, since this is one of the
+                    % occasions at which the plan says to hold it back.
+                    psi(ns,na) = psi(ns,na) * suppression_factor;
+                end
+            end
+        end
+
+        % Net effect for six target goals: a target action is amplified once
+        % at its own cue (g), dampened twice at each other target's cue (once
+        % as its own off-cue occasion, once as that intention's competitor),
+        % and dampened once at each nontarget state. Nontarget and routine
+        % associations are never modified.
+
+        % =============== STEP 2: form the policy ======================
+        % Action values are value times association, and the policy is a
+        % softmax across all actions available in the state (Equation 1 with
+        % the inverse temperature fixed at one).
+        Q  = val .* psi;
+        w  = exp(Q);
+        pi = w ./ sum(w, 2);
+
+        % =============== STEP 3: accumulate over states ===============
+        % Probability that each action has been taken at least once by the
+        % end of the sequence (Equation 7), applied to every action at once.
+        % Note that nontarget probabilities change with g even though their
+        % associations do not: the softmax normalises across actions, so
+        % dampening the targets frees up probability for everything else.
+        p_g = pi(1, 1:end);
+        for ns = 2:n_states
+            p_g = p_g + (1 - p_g) .* pi(ns,:);
+        end
+
+        % ---- summarise as mean target and mean nontarget pursuit -----
+        targ_idx = (targ_nontarg < 10 & targ_nontarg > 0);
+        nont_idx = (targ_nontarg > 10);
+        p_goal(ni,nic,1) = mean(p_g(targ_idx));
+        p_goal(ni,nic,2) = mean(p_g(nont_idx));
+    end
+end
+
+end
